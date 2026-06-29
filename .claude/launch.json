@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "automarket-docs",
+      "runtimeExecutable": "bun",
+      "runtimeArgs": ["run", "dev"],
+      "cwd": "C:\\Users\\guiva\\Downloads\\API-Blueprint-Docs-Documentation-\\frontend",
+      "port": 5173
+    }
+  ]
+}
