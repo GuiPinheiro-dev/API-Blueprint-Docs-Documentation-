@@ -1,0 +1,793 @@
+openapi: 3.1.0
+
+info:
+  title: AutoMarket API
+  version: 1.0.0
+  description: |
+    **AutoMarket** is a vehicle listing marketplace API built with a design-first
+    approach. All contracts are defined here before any code is written.
+
+    ## Authentication
+    Protected endpoints require a Bearer JWT token obtained via `/auth/login`.
+    Pass it in the `Authorization` header:
+    ```
+    Authorization: Bearer <token>
+    ```
+
+    ## Error Format (RFC 7807)
+    All errors follow [Problem Details for HTTP APIs (RFC 7807)](https://www.rfc-editor.org/rfc/rfc7807).
+    Content-Type is always `application/problem+json`.
+
+    ## Pagination
+    List endpoints support `page` and `per_page` query params.
+    Responses include a `meta` object and RFC 5988 `Link` headers.
+
+  contact:
+    name: Guilherme Valentim
+    email: guivalen00@gmail.com
+  license:
+    name: MIT
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local development
+  - url: https://automarket.api/api/v1
+    description: Production
+
+tags:
+  - name: Auth
+    description: Registration, login and profile
+  - name: Listings
+    description: Vehicle listing CRUD with filtering and pagination
+  - name: Health
+    description: Service health and status
+
+paths:
+
+  # ──────────────────────────────────────────────────────────────
+  #  HEALTH
+  # ──────────────────────────────────────────────────────────────
+
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Service health check
+      description: Returns the operational status of the API and its dependencies.
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                status: healthy
+                timestamp: "2024-06-29T12:00:00Z"
+                version: "1.0.0"
+                checks:
+                  database: healthy
+        "503":
+          description: Service is degraded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  # ──────────────────────────────────────────────────────────────
+  #  AUTH
+  # ──────────────────────────────────────────────────────────────
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Create a new account
+      description: |
+        Registers a new user and returns a JWT access token immediately,
+        so the client can authenticate without a separate login step.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterInput"
+            example:
+              name: João Silva
+              email: joao@example.com
+              password: "S3cur3P@ss!"
+      responses:
+        "201":
+          description: Account created successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "409":
+          description: Email already in use
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: "https://automarket.api/problems/conflict"
+                title: Conflict
+                status: 409
+                detail: "An account with this email address already exists."
+                instance: "/api/v1/auth/register"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Authenticate and get a token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginInput"
+            example:
+              email: joao@example.com
+              password: "S3cur3P@ss!"
+      responses:
+        "200":
+          description: Authenticated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "401":
+          description: Invalid credentials
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: "https://automarket.api/problems/unauthorized"
+                title: Unauthorized
+                status: 401
+                detail: "Invalid email or password."
+                instance: "/api/v1/auth/login"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: getMe
+      summary: Get the current user's profile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # ──────────────────────────────────────────────────────────────
+  #  LISTINGS
+  # ──────────────────────────────────────────────────────────────
+
+  /listings:
+    get:
+      tags: [Listings]
+      operationId: listListings
+      summary: List vehicle listings
+      description: |
+        Returns a paginated list of vehicle listings.
+        Supports filtering by make, model, year range, price range, condition and location.
+        Results are sorted by `created_at` descending (newest first).
+
+        ### Pagination
+        Use `page` and `per_page` (max 100). The response includes a `meta` object
+        and RFC 5988 `Link` headers (`first`, `prev`, `next`, `last`).
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - name: make
+          in: query
+          description: Filter by manufacturer (case-insensitive, exact match)
+          schema:
+            type: string
+            example: Toyota
+        - name: model
+          in: query
+          description: Filter by model name (case-insensitive, partial match)
+          schema:
+            type: string
+            example: Corolla
+        - name: year_min
+          in: query
+          description: Minimum manufacture year (inclusive)
+          schema:
+            type: integer
+            minimum: 1900
+            example: 2018
+        - name: year_max
+          in: query
+          description: Maximum manufacture year (inclusive)
+          schema:
+            type: integer
+            maximum: 2100
+            example: 2024
+        - name: price_min
+          in: query
+          description: Minimum price in the listing's currency
+          schema:
+            type: number
+            format: float
+            minimum: 0
+            example: 30000
+        - name: price_max
+          in: query
+          description: Maximum price
+          schema:
+            type: number
+            format: float
+            example: 120000
+        - name: condition
+          in: query
+          description: Vehicle condition
+          schema:
+            $ref: "#/components/schemas/Condition"
+        - name: location
+          in: query
+          description: Filter by location (case-insensitive, partial match)
+          schema:
+            type: string
+            example: "São Paulo"
+      responses:
+        "200":
+          description: Paginated list of listings
+          headers:
+            Link:
+              description: RFC 5988 pagination links
+              schema:
+                type: string
+                example: '<http://localhost:8080/api/v1/listings?page=2&per_page=20>; rel="next", <http://localhost:8080/api/v1/listings?page=1&per_page=20>; rel="first"'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListingPage"
+
+    post:
+      tags: [Listings]
+      operationId: createListing
+      summary: Create a new listing
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateListingInput"
+            example:
+              title: "Toyota Corolla 2022 - Excelente Estado"
+              make: Toyota
+              model: Corolla
+              year: 2022
+              mileage_km: 28000
+              price: 115000
+              currency: BRL
+              condition: used
+              description: "Único dono, revisões em dia, IPVA pago."
+              location: "São Paulo, SP"
+      responses:
+        "201":
+          description: Listing created
+          headers:
+            Location:
+              description: URL of the created listing
+              schema:
+                type: string
+                example: /api/v1/listings/3fa85f64-5717-4562-b3fc-2c963f66afa6
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Listing"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /listings/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ListingID"
+
+    get:
+      tags: [Listings]
+      operationId: getListing
+      summary: Get a single listing by ID
+      responses:
+        "200":
+          description: Listing found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Listing"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    patch:
+      tags: [Listings]
+      operationId: updateListing
+      summary: Partially update a listing
+      description: |
+        Only the owner of the listing can update it.
+        All fields are optional — only send what needs to change.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateListingInput"
+            example:
+              price: 109900
+              mileage_km: 30500
+      responses:
+        "200":
+          description: Updated listing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Listing"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+    delete:
+      tags: [Listings]
+      operationId: deleteListing
+      summary: Delete a listing
+      description: Only the owner of the listing can delete it.
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Listing deleted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+# ──────────────────────────────────────────────────────────────
+#  COMPONENTS
+# ──────────────────────────────────────────────────────────────
+
+components:
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT token obtained from `/auth/login` or `/auth/register`
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      description: Page number (1-indexed)
+      schema:
+        type: integer
+        default: 1
+        minimum: 1
+        example: 1
+
+    PerPage:
+      name: per_page
+      in: query
+      description: Items per page (max 100)
+      schema:
+        type: integer
+        default: 20
+        minimum: 1
+        maximum: 100
+        example: 20
+
+    ListingID:
+      name: id
+      in: path
+      required: true
+      description: UUID of the listing
+      schema:
+        type: string
+        format: uuid
+        example: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+
+  schemas:
+
+    # ── Enums ────────────────────────────────────────────────────
+
+    Condition:
+      type: string
+      enum: [new, used, certified]
+      description: |
+        - `new` — factory new, never registered
+        - `used` — previously owned
+        - `certified` — dealership-certified pre-owned
+
+    # ── Domain objects ───────────────────────────────────────────
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+          example: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+        name:
+          type: string
+          example: "João Silva"
+        email:
+          type: string
+          format: email
+          example: "joao@example.com"
+        avatar_url:
+          type: string
+          format: uri
+          example: "https://cdn.example.com/avatars/joao.jpg"
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+          example: "2024-01-15T09:30:00Z"
+
+    Listing:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        user_id:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          example: "Toyota Corolla 2022 - Excelente Estado"
+        make:
+          type: string
+          example: Toyota
+        model:
+          type: string
+          example: Corolla
+        year:
+          type: integer
+          example: 2022
+        mileage_km:
+          type: integer
+          description: Odometer reading in kilometers
+          example: 28000
+        price:
+          type: number
+          format: float
+          example: 115000.00
+        currency:
+          type: string
+          description: ISO 4217 currency code
+          minLength: 3
+          maxLength: 3
+          example: BRL
+        condition:
+          $ref: "#/components/schemas/Condition"
+        description:
+          type: string
+          example: "Único dono, revisões em dia, IPVA pago."
+        location:
+          type: string
+          example: "São Paulo, SP"
+        images:
+          type: array
+          items:
+            type: string
+            format: uri
+          example:
+            - "https://cdn.example.com/listings/abc/front.jpg"
+            - "https://cdn.example.com/listings/abc/interior.jpg"
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+
+    ListingPage:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Listing"
+        meta:
+          $ref: "#/components/schemas/PaginationMeta"
+
+    PaginationMeta:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        per_page:
+          type: integer
+          example: 20
+        total_items:
+          type: integer
+          example: 143
+        total_pages:
+          type: integer
+          example: 8
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [healthy, degraded]
+        timestamp:
+          type: string
+          format: date-time
+        version:
+          type: string
+          example: "1.0.0"
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+
+    # ── Input schemas ─────────────────────────────────────────────
+
+    RegisterInput:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 80
+          example: "João Silva"
+        email:
+          type: string
+          format: email
+          example: "joao@example.com"
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+          example: "S3cur3P@ss!"
+
+    LoginInput:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: "joao@example.com"
+        password:
+          type: string
+          format: password
+          example: "S3cur3P@ss!"
+
+    CreateListingInput:
+      type: object
+      required: [title, make, model, year, price, currency, condition, location]
+      properties:
+        title:
+          type: string
+          minLength: 5
+          maxLength: 120
+          example: "Toyota Corolla 2022 - Excelente Estado"
+        make:
+          type: string
+          minLength: 2
+          maxLength: 50
+          example: Toyota
+        model:
+          type: string
+          minLength: 1
+          maxLength: 60
+          example: Corolla
+        year:
+          type: integer
+          minimum: 1900
+          maximum: 2100
+          example: 2022
+        mileage_km:
+          type: integer
+          minimum: 0
+          default: 0
+          example: 28000
+        price:
+          type: number
+          format: float
+          exclusiveMinimum: 0
+          example: 115000.00
+        currency:
+          type: string
+          description: ISO 4217 uppercase code (e.g. BRL, USD)
+          minLength: 3
+          maxLength: 3
+          example: BRL
+        condition:
+          $ref: "#/components/schemas/Condition"
+        description:
+          type: string
+          maxLength: 2000
+          example: "Único dono, revisões em dia, IPVA pago."
+        location:
+          type: string
+          minLength: 2
+          maxLength: 100
+          example: "São Paulo, SP"
+
+    UpdateListingInput:
+      type: object
+      description: All fields are optional. Only included fields will be updated.
+      properties:
+        title:
+          type: string
+          minLength: 5
+          maxLength: 120
+        price:
+          type: number
+          format: float
+          exclusiveMinimum: 0
+        mileage_km:
+          type: integer
+          minimum: 0
+        condition:
+          $ref: "#/components/schemas/Condition"
+        description:
+          type: string
+          maxLength: 2000
+        location:
+          type: string
+          minLength: 2
+          maxLength: 100
+
+    AuthResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+          description: JWT access token
+          example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+          description: Token lifetime in seconds
+          example: 86400
+        user:
+          $ref: "#/components/schemas/User"
+
+    # ── Error (RFC 7807) ─────────────────────────────────────────
+
+    ProblemDetail:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          format: uri
+          description: A URI reference identifying the problem type
+          example: "https://automarket.api/problems/not-found"
+        title:
+          type: string
+          description: Human-readable summary of the problem type
+          example: "Resource Not Found"
+        status:
+          type: integer
+          description: HTTP status code
+          example: 404
+        detail:
+          type: string
+          description: Human-readable explanation of this specific occurrence
+          example: "Listing was not found."
+        instance:
+          type: string
+          description: URI reference identifying the specific occurrence
+          example: "/api/v1/listings/nonexistent-id"
+        errors:
+          type: array
+          description: Present only for validation errors (status 422)
+          items:
+            $ref: "#/components/schemas/FieldError"
+
+    FieldError:
+      type: object
+      properties:
+        field:
+          type: string
+          example: "price"
+        message:
+          type: string
+          example: "Must be greater than 0."
+        value:
+          description: The invalid value that was provided
+          example: -100
+
+  responses:
+
+    Unauthorized:
+      description: Authentication required or token invalid
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetail"
+          example:
+            type: "https://automarket.api/problems/unauthorized"
+            title: Unauthorized
+            status: 401
+            detail: "Missing or malformed Authorization header."
+            instance: "/api/v1/listings"
+
+    Forbidden:
+      description: Authenticated but not authorized for this resource
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetail"
+          example:
+            type: "https://automarket.api/problems/forbidden"
+            title: Forbidden
+            status: 403
+            detail: "You do not own this listing."
+            instance: "/api/v1/listings/3fa85f64"
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetail"
+          example:
+            type: "https://automarket.api/problems/not-found"
+            title: Resource Not Found
+            status: 404
+            detail: "Listing was not found."
+            instance: "/api/v1/listings/3fa85f64"
+
+    ValidationError:
+      description: One or more request fields failed validation
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetail"
+          example:
+            type: "https://automarket.api/problems/validation-error"
+            title: Validation Error
+            status: 422
+            detail: "One or more fields failed validation."
+            instance: "/api/v1/listings"
+            errors:
+              - field: price
+                message: "Must be greater than 0."
+                value: -500
+              - field: currency
+                message: "Must be exactly 3 characters."
+                value: "br"
