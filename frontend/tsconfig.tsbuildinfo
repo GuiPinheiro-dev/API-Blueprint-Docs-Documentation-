@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/codeblock.tsx","./src/components/methodbadge.tsx","./src/components/navbar.tsx","./src/components/statusbadge.tsx","./src/lib/api.ts","./src/lib/openapi.ts","./src/pages/errors.tsx","./src/pages/home.tsx","./src/pages/playground.tsx","./src/pages/reference.tsx"],"version":"5.9.3"}
